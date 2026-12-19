@@ -399,6 +399,7 @@ export const health: DemoHandlers<'health'> = {
       drift: { dbScheduleCount: 11, schedulerJobCount: 11, drifted: false },
     },
     iptables: { ok: true, missing: [] },
+    clock: { synchronized: true },
   }),
 
   dacMonitor: () => ({ status: 'polling', podVersion: 'J00', gesturesSupported: true }),

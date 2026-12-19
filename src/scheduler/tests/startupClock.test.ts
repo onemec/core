@@ -62,4 +62,34 @@ describe('scheduler startup clock', () => {
     await expect(waitForValidSystemDate(24, 5_000, controller.signal)).rejects.toThrow()
     expect(vi.getTimerCount()).toBe(0)
   })
+
+  it('waits when the year is valid but NTP reports unsynchronized, then proceeds once synced', async () => {
+    vi.setSystemTime(new Date('2026-12-15T18:03:28Z'))
+    const checkNtp = vi.fn<() => Promise<boolean | null>>()
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true)
+    let ready = false
+    const pending = waitForValidSystemDate(4, 5_000, undefined, { checkNtp }).then(() => {
+      ready = true
+    })
+    await Promise.resolve()
+    expect(ready).toBe(false)
+    await vi.advanceTimersByTimeAsync(5_000)
+    await pending
+    expect(ready).toBe(true)
+    expect(checkNtp).toHaveBeenCalledTimes(2)
+    expect(console.warn).toHaveBeenCalledWith(
+      expect.stringContaining('System clock is not NTP-synchronized'),
+      '(1/4)',
+    )
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('returns immediately when the year is valid and NTP status is unavailable', async () => {
+    vi.setSystemTime(new Date('2026-12-15T18:03:28Z'))
+    const checkNtp = vi.fn<() => Promise<boolean | null>>().mockResolvedValue(null)
+    await waitForValidSystemDate(4, 5_000, undefined, { checkNtp })
+    expect(checkNtp).toHaveBeenCalledTimes(1)
+    expect(vi.getTimerCount()).toBe(0)
+  })
 })

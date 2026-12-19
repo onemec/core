@@ -624,6 +624,74 @@ describe('JobManager.checkLiveness', () => {
       'reload boom',
     )
   })
+
+  it('reloads schedules on a forward wall-clock jump even when no jobs are overdue', async () => {
+    const baseWall = 1_700_000_000_000
+    let wall = baseWall
+    let mono = 1_000
+    vi.spyOn(Date, 'now').mockImplementation(() => wall)
+    vi.spyOn(performance, 'now').mockImplementation(() => mono)
+    const reload = vi.spyOn(manager, 'reloadSchedules').mockResolvedValue()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    stubScheduler(
+      [{ id: 'temp-1', type: JobType.TEMPERATURE }],
+      () => new Date(wall + 3_600_000),
+    )
+
+    expect(await manager.checkLiveness()).toEqual([])
+    expect(reload).not.toHaveBeenCalled()
+
+    // Wall clock jumps forward 2 days while monotonic time moves 30s
+    wall += 2 * 86_400_000
+    mono += 30_000
+    expect(await manager.checkLiveness()).toEqual([])
+    expect(reload).toHaveBeenCalledOnce()
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('[scheduler] System clock jumped by'),
+    )
+  })
+
+  it('reloads schedules on a backward wall-clock jump', async () => {
+    const baseWall = 1_700_000_000_000
+    let wall = baseWall
+    let mono = 1_000
+    vi.spyOn(Date, 'now').mockImplementation(() => wall)
+    vi.spyOn(performance, 'now').mockImplementation(() => mono)
+    const reload = vi.spyOn(manager, 'reloadSchedules').mockResolvedValue()
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    stubScheduler(
+      [{ id: 'temp-1', type: JobType.TEMPERATURE }],
+      () => new Date(wall + 3_600_000),
+    )
+
+    await manager.checkLiveness()
+
+    // Wall clock jumps backward 2 days while monotonic time moves 30s
+    wall -= 2 * 86_400_000
+    mono += 30_000
+    expect(await manager.checkLiveness()).toEqual([])
+    expect(reload).toHaveBeenCalledOnce()
+  })
+
+  it('does not reload when wall and monotonic clocks advance together', async () => {
+    const baseWall = 1_700_000_000_000
+    let wall = baseWall
+    let mono = 1_000
+    vi.spyOn(Date, 'now').mockImplementation(() => wall)
+    vi.spyOn(performance, 'now').mockImplementation(() => mono)
+    const reload = vi.spyOn(manager, 'reloadSchedules').mockResolvedValue()
+    stubScheduler(
+      [{ id: 'temp-1', type: JobType.TEMPERATURE }],
+      () => new Date(wall + 3_600_000),
+    )
+
+    await manager.checkLiveness()
+
+    wall += 300_000
+    mono += 300_000
+    expect(await manager.checkLiveness()).toEqual([])
+    expect(reload).not.toHaveBeenCalled()
+  })
 })
 
 // ─────────────────────────────────────────────────────────────────────────────

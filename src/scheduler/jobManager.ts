@@ -26,6 +26,7 @@ import { shouldBlock as pumpStallShouldBlock } from '@/src/hardware/pumpStallGua
 import { withSideLock } from '@/src/hardware/sideLock'
 import { timeToDate, nowInTimezone } from './timeUtils'
 import { activeSleeperSides, type BedState, mirrorSideFor, scheduleSourceSide, singleSleeperSideFor } from '@/src/lib/singleSleeper'
+import { isClockNtpSynchronized } from './startupClock'
 import { WakeWindows, slotBefore } from './wakeWindow'
 import { ALARM_HOLD_AFTER_MIN, alarmWarmupMinutes } from '@/src/temperature/baseline'
 
@@ -52,6 +53,8 @@ export class JobManager {
   private readonly heartbeatIntervalMs: number
   private readonly heartbeatStaleMs: number
   private lastHeartbeatReloadAt = 0
+  private lastHeartbeatWallMs: number | null = null
+  private lastHeartbeatMonoMs: number | null = null
 
   private readonly wakeWindows = new WakeWindows()
 
@@ -378,6 +381,8 @@ export class JobManager {
   // ---------------------------------------------------------------------------
   startHeartbeat(): void {
     if (this.heartbeatTimer) return
+    this.lastHeartbeatWallMs = Date.now()
+    this.lastHeartbeatMonoMs = performance.now()
     this.heartbeatTimer = setInterval(() => {
       void this.checkLiveness()
     }, this.heartbeatIntervalMs)
@@ -397,6 +402,14 @@ export class JobManager {
    */
   async checkLiveness(): Promise<string[]> {
     const now = Date.now()
+    const mono = performance.now()
+    const clockJumpMs = this.lastHeartbeatWallMs !== null && this.lastHeartbeatMonoMs !== null
+      ? (now - this.lastHeartbeatWallMs) - (mono - this.lastHeartbeatMonoMs)
+      : 0
+    this.lastHeartbeatWallMs = now
+    this.lastHeartbeatMonoMs = mono
+    const clockJumped = Math.abs(clockJumpMs) > 60_000
+
     const stale: string[] = []
     for (const job of this.scheduler.getJobs()) {
       if (job.type === JobType.RUN_ONCE) continue
@@ -407,20 +420,35 @@ export class JobManager {
         stale.push(job.id)
       }
     }
-    if (stale.length === 0) return stale
+    if (stale.length === 0 && !clockJumped) return stale
 
     const cooldownLeft = HEARTBEAT_RELOAD_COOLDOWN_MS - (now - this.lastHeartbeatReloadAt)
     if (cooldownLeft > 0) {
-      console.warn(
-        `[scheduler] ${stale.length} jobs overdue past nextRun by >${this.heartbeatStaleMs}ms `
-        + `(examples: ${stale.slice(0, 3).join(', ')}). Reload cooldown active for ${Math.round(cooldownLeft / 1000)}s.`
-      )
+      if (stale.length > 0) {
+        console.warn(
+          `[scheduler] ${stale.length} jobs overdue past nextRun by >${this.heartbeatStaleMs}ms `
+          + `(examples: ${stale.slice(0, 3).join(', ')}). Reload cooldown active for ${Math.round(cooldownLeft / 1000)}s.`
+        )
+      }
+      else {
+        console.warn(
+          `[scheduler] System clock jumped by ${Math.round(clockJumpMs / 1000)}s. `
+          + `Reload cooldown active for ${Math.round(cooldownLeft / 1000)}s.`
+        )
+      }
       return stale
     }
-    console.warn(
-      `[scheduler] ${stale.length} jobs overdue past nextRun by >${this.heartbeatStaleMs}ms `
-      + `(examples: ${stale.slice(0, 3).join(', ')}). Forcing reloadSchedules().`
-    )
+    if (stale.length > 0) {
+      console.warn(
+        `[scheduler] ${stale.length} jobs overdue past nextRun by >${this.heartbeatStaleMs}ms `
+        + `(examples: ${stale.slice(0, 3).join(', ')}). Forcing reloadSchedules().`
+      )
+    }
+    else {
+      console.warn(
+        `[scheduler] System clock jumped by ${Math.round(clockJumpMs / 1000)}s. Forcing reloadSchedules().`
+      )
+    }
     this.lastHeartbeatReloadAt = now
     try {
       await this.reloadSchedules()
@@ -1035,6 +1063,13 @@ export class JobManager {
    * the rule is absent.
    */
   private async executeReboot(): Promise<void> {
+    if (await isClockNtpSynchronized() === false) {
+      console.warn(
+        '[scheduler] Skipping automated reboot while system clock is not NTP-synchronized '
+        + 'to avoid rewinding the clock on boot.'
+      )
+      return
+    }
     const { exec } = await import('child_process')
     return new Promise((resolve, reject) => {
       exec('sudo -n systemctl reboot', (error) => {

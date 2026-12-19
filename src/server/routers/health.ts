@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { TRPCError } from '@trpc/server'
 import { publicProcedure, router } from '@/src/server/trpc'
 import { getJobManager } from '@/src/scheduler'
+import { isClockNtpSynchronized } from '@/src/scheduler/startupClock'
 import { JobType } from '@/src/scheduler/types'
 import { expandOccurrences } from '@/src/scheduler/occurrences'
 import { db, biometricsDb, sqlite } from '@/src/db'
@@ -283,6 +284,9 @@ export const healthRouter = router({
         ok: z.boolean(),
         missing: z.array(z.string()),
       }),
+      clock: z.object({
+        synchronized: z.boolean().nullable(),
+      }),
     }))
     .query(async () => {
       let overallStatus: 'ok' | 'degraded' = 'ok'
@@ -405,6 +409,10 @@ export const healthRouter = router({
         // Dev environment — iptables not available
       }
 
+      // Clock NTP synchronization health
+      const clockSynchronized = await isClockNtpSynchronized()
+      if (clockSynchronized === false) overallStatus = 'degraded'
+
       return {
         status: overallStatus,
         timestamp: new Date().toISOString(),
@@ -420,6 +428,9 @@ export const healthRouter = router({
           ...(drift && { drift }),
         },
         iptables,
+        clock: {
+          synchronized: clockSynchronized,
+        },
       }
     }),
 

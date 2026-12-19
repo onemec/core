@@ -50,6 +50,12 @@ systemctl status sleepypod.service --no-pager -n 0 2>/dev/null \
 echo
 "$(dirname "$0")/sp-info"
 printf "frank.service: %s\n" "$(active_or frank.service)"
+if command -v timedatectl >/dev/null 2>&1; then
+  CLOCK_SYNC=$(timedatectl show -p NTPSynchronized --value 2>/dev/null || true)
+  printf "clock sync:  %s (%s)\n" "${CLOCK_SYNC:-unknown}" "$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+else
+  printf "clock sync:  unknown (%s)\n" "$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+fi
 
 # ----- biometrics pipeline -------------------------------------------------
 probe_section "biometrics pipeline"

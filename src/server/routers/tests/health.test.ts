@@ -95,6 +95,10 @@ const integrityMock = vi.hoisted(() => ({
   }>(() => ({ status: 'pending', checkedAt: null, latencyMs: 0 })),
 }))
 
+const clockSyncMock = vi.hoisted(() => ({
+  isClockNtpSynchronized: vi.fn<() => Promise<boolean | null>>(async () => null),
+}))
+
 vi.mock('@/src/scheduler', () => ({ getJobManager: schedulerMock.getJobManager }))
 vi.mock('@/src/scheduler/instance', () => ({ getJobManager: schedulerMock.getJobManager }))
 vi.mock('@/src/db', () => ({
@@ -108,6 +112,7 @@ vi.mock('@/src/hardware/dacMonitor.instance', () => ({
 }))
 vi.mock('@/src/hardware/iptablesCheck', () => iptablesMock)
 vi.mock('@/src/db/integrity', () => integrityMock)
+vi.mock('@/src/scheduler/startupClock', () => clockSyncMock)
 
 const { healthRouter } = await import('@/src/server/routers/health')
 const caller = healthRouter.createCaller({})
@@ -128,6 +133,7 @@ beforeEach(() => {
   sharedClientMock.getDacMonitorIfRunning.mockReset()
   iptablesMock.checkIptablesCached.mockReset().mockResolvedValue({ ok: true, rules: [] })
   integrityMock.getDatabaseIntegrity.mockReset().mockReturnValue({ status: 'pending', checkedAt: null, latencyMs: 0 })
+  clockSyncMock.isClockNtpSynchronized.mockReset().mockResolvedValue(null)
   Object.values(sqlMock).forEach(mock => mock.mockClear())
 })
 
@@ -333,6 +339,20 @@ describe('health.system', () => {
     expect(result.status).toBe('degraded')
     expect(result.database).toMatchObject({ status: 'degraded', error: integrity.error, integrity })
     expect(dbMock.sqlitePragma).not.toHaveBeenCalled()
+  })
+
+  it('marks system degraded when NTP reports the clock is not synchronized', async () => {
+    clockSyncMock.isClockNtpSynchronized.mockResolvedValueOnce(false)
+    const result = await caller.system({})
+    expect(result.clock).toEqual({ synchronized: false })
+    expect(result.status).toBe('degraded')
+  })
+
+  it('keeps system ok when NTP status is unavailable', async () => {
+    clockSyncMock.isClockNtpSynchronized.mockResolvedValueOnce(null)
+    const result = await caller.system({})
+    expect(result.clock).toEqual({ synchronized: null })
+    expect(result.status).toBe('ok')
   })
 
   it('preserves the current connectivity error alongside a previous integrity failure', async () => {

@@ -204,6 +204,9 @@ case "$COMMAND" in
     # Allow mDNS for local discovery
     "$IPTABLES" -A SLEEPYPOD-BLOCK -d 224.0.0.251/32 -p udp --dport 5353 -j ACCEPT
 
+    # Allow NTP so the clock stays accurate
+    "$IPTABLES" -A SLEEPYPOD-BLOCK -p udp --dport 123 -j ACCEPT
+
     # Block all other outbound traffic
     "$IPTABLES" -A SLEEPYPOD-BLOCK -j DROP
 
